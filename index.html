@@ -1,29 +1,162 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>my to-do list</title>
-    <link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<title>My To-Do (Kanban / Gantt / List)</title>
+<style>
+  body{font-family:Arial,sans-serif;margin:0;background:#f3f4f6;color:#222}
+  header{background:#714b67;color:#fff;padding:12px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:20px;margin:0;margin-right:auto}
+  .tabs button{background:#8d6a84;color:#fff;border:0;padding:8px 14px;border-radius:4px;cursor:pointer;margin-left:4px}
+  .tabs button.active{background:#fff;color:#714b67;font-weight:bold}
+  form{display:flex;gap:8px;padding:14px 20px;background:#fff;border-bottom:1px solid #ddd;flex-wrap:wrap}
+  input,select,button{padding:7px;font-size:14px}
+  form button{background:#017e84;color:#fff;border:0;border-radius:4px;cursor:pointer}
+  main{padding:20px}
+  /* Kanban */
+  .board{display:flex;gap:16px;align-items:flex-start}
+  .col{flex:1;background:#e5e7eb;border-radius:6px;padding:10px;min-height:300px}
+  .col.over{background:#d1d5db}
+  .col h3{margin:0 0 10px}
+  .card{background:#fff;border-radius:4px;padding:10px;margin-bottom:8px;box-shadow:0 1px 3px #0003;cursor:grab}
+  .card small{color:#666;display:block;margin-top:4px}
+  /* List */
+  table{width:100%;border-collapse:collapse;background:#fff}
+  th,td{padding:8px;border-bottom:1px solid #eee;text-align:left}
+  .toolbar{margin-bottom:10px;display:flex;gap:8px}
+  /* Gantt */
+  .gantt{background:#fff;padding:10px;border-radius:6px}
+  .grow{display:flex;align-items:center;margin-bottom:6px}
+  .gname{width:180px;font-size:14px;flex-shrink:0}
+  .gtrack{position:relative;flex:1;height:24px;background:#f3f4f6;border-radius:4px}
+  .gbar{position:absolute;top:2px;height:20px;border-radius:4px;color:#fff;font-size:11px;padding:0 6px;
+        line-height:20px;overflow:hidden;white-space:nowrap}
+  .New{background:#6b7280}.InProgress{background:#017e84}.Done{background:#2e9e4f}
+  .gaxis{display:flex;justify-content:space-between;margin-left:180px;font-size:12px;color:#666;margin-bottom:8px}
+</style>
 </head>
 <body>
-    <main class="todo-container">
-        <h1>My To-Do List</h1>
-        <p>Here is a list of things I need to do:</p>
-        
-<form id="todo-form">
-    <input
-        type="text"
-        id="task-input"
-        placeholder="Add a task"
-    >
-    <button type="submit">Add</button>
+<header>
+  <h1>My To-Do List</h1>
+  <div class="tabs">
+    <button data-v="kanban">Kanban</button>
+    <button data-v="gantt">Gantt</button>
+    <button data-v="list">List</button>
+  </div>
+</header>
+
+<form id="addForm">
+  <input id="title" placeholder="Task name" required>
+  <label>Start <input type="date" id="start" required></label>
+  <label>End <input type="date" id="end" required></label>
+  <button>Add task</button>
 </form>
 
-        <ul id="task-list"></ul>
+<main id="app"></main>
 
-    <p id="task-count">0 tasks remaining</p>
-    </main>
-<script src="script.js"></script>
+<script>
+const STAGES = ["New", "In Progress", "Done"];
+let tasks = JSON.parse(localStorage.getItem("tasks") || "[]");
+let view = localStorage.getItem("view") || "kanban";
+const app = document.getElementById("app");
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cls = s => s.replace(/\s/g, "");
+const day = d => new Date(d + "T00:00:00").getTime() / 86400000;
+
+function save(){ localStorage.setItem("tasks", JSON.stringify(tasks)); render(); }
+
+document.getElementById("addForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const start = document.getElementById("start").value;
+  const end = document.getElementById("end").value;
+  if (end < start) { alert("End date must be after start date"); return; }
+  tasks.push({ id: Date.now(), title: document.getElementById("title").value, stage: "New", start, end });
+  e.target.reset();
+  save();
+});
+
+document.querySelectorAll(".tabs button").forEach(b =>
+  b.onclick = () => { view = b.dataset.v; localStorage.setItem("view", view); render(); });
+
+function render(){
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.v === view));
+  if (view === "kanban") renderKanban();
+  else if (view === "gantt") renderGantt();
+  else renderList();
+}
+
+/* ---------- Kanban: drag and drop between stages ---------- */
+function renderKanban(){
+  app.innerHTML = '<div class="board">' + STAGES.map(s => `
+    <div class="col" data-stage="${s}">
+      <h3>${s} (${tasks.filter(t => t.stage === s).length})</h3>
+      ${tasks.filter(t => t.stage === s).map(t => `
+        <div class="card" draggable="true" data-id="${t.id}">
+          ${esc(t.title)}<small>${t.start} → ${t.end}</small>
+        </div>`).join("")}
+    </div>`).join("") + "</div>";
+
+  app.querySelectorAll(".card").forEach(c =>
+    c.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", c.dataset.id)));
+  app.querySelectorAll(".col").forEach(col => {
+    col.addEventListener("dragover", e => { e.preventDefault(); col.classList.add("over"); });
+    col.addEventListener("dragleave", () => col.classList.remove("over"));
+    col.addEventListener("drop", e => {
+      e.preventDefault();
+      const t = tasks.find(t => t.id == e.dataTransfer.getData("text/plain"));
+      if (t) { t.stage = col.dataset.stage; save(); }
+    });
+  });
+}
+
+/* ---------- Gantt: timeline of tasks ---------- */
+function renderGantt(){
+  if (!tasks.length) { app.innerHTML = "<p>No tasks yet.</p>"; return; }
+  const min = Math.min(...tasks.map(t => day(t.start)));
+  const max = Math.max(...tasks.map(t => day(t.end)));
+  const total = max - min + 1;
+  const fmt = n => new Date(n * 86400000).toISOString().slice(0, 10);
+  app.innerHTML = `<div class="gantt">
+    <div class="gaxis"><span>${fmt(min)}</span><span>${fmt(Math.round((min + max) / 2))}</span><span>${fmt(max)}</span></div>
+    ${[...tasks].sort((a, b) => a.start.localeCompare(b.start)).map(t => {
+      const left = (day(t.start) - min) / total * 100;
+      const width = (day(t.end) - day(t.start) + 1) / total * 100;
+      return `<div class="grow"><div class="gname">${esc(t.title)}</div>
+        <div class="gtrack"><div class="gbar ${cls(t.stage)}" style="left:${left}%;width:${width}%"
+        title="${t.start} → ${t.end}">${t.stage}</div></div></div>`;
+    }).join("")}
+  </div>`;
+}
+
+/* ---------- List: full data + batch actions ---------- */
+function renderList(){
+  app.innerHTML = `
+    <div class="toolbar">
+      <select id="batchStage">${STAGES.map(s => `<option>${s}</option>`).join("")}</select>
+      <button id="batchMove">Move selected</button>
+      <button id="batchDel">Delete selected</button>
+    </div>
+    <table>
+      <tr><th><input type="checkbox" id="all"></th><th>Task</th><th>Stage</th><th>Start</th><th>End</th></tr>
+      ${tasks.map(t => `<tr>
+        <td><input type="checkbox" class="sel" value="${t.id}"></td>
+        <td>${esc(t.title)}</td><td>${t.stage}</td><td>${t.start}</td><td>${t.end}</td></tr>`).join("")}
+    </table>`;
+  const selected = () => [...app.querySelectorAll(".sel:checked")].map(c => +c.value);
+  document.getElementById("all").onchange = e => app.querySelectorAll(".sel").forEach(c => c.checked = e.target.checked);
+  document.getElementById("batchMove").onclick = () => {
+    const ids = selected(), stage = document.getElementById("batchStage").value;
+    tasks.forEach(t => { if (ids.includes(t.id)) t.stage = stage; });
+    save();
+  };
+  document.getElementById("batchDel").onclick = () => {
+    const ids = selected();
+    if (ids.length && confirm("Delete " + ids.length + " task(s)?")) { tasks = tasks.filter(t => !ids.includes(t.id)); save(); }
+  };
+}
+
+render();
+</script>
 </body>
 </html>
